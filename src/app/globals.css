@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+/*
+  Design tokens. Colors are CSS variables so light/dark themes share one set of classes.
+  Contrast notes (WCAG):
+  - Button text on brand orange uses the dark text color (white on #FF6A2B is only ~2.9:1).
+  - Brand text/links in light theme use #C2410C (~4.8:1 on the light background).
+*/
+
+@theme inline {
+  --font-sans: var(--font-vazir), "Vazirmatn", ui-sans-serif, system-ui, sans-serif;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-line: var(--border);
+  --color-fg: var(--text);
+  --color-muted: var(--muted);
+  --color-brand: var(--brand);
+  --color-brand-text: var(--brand-text);
+  --color-on-brand: var(--on-brand);
+  --color-danger: var(--danger);
+  --color-danger-text: var(--danger-text);
+  --color-on-danger: var(--on-danger);
+  --color-success: var(--success);
+  --color-success-text: var(--success-text);
+
+  --radius-control: 8px;
+  --radius-card: 10px;
+  --radius-modal: 14px;
+}
+
+:root,
+:root[data-theme="light"],
+:root[data-theme="system"] {
+  color-scheme: light;
+  --bg: #f7f6f3;
+  --surface: #ffffff;
+  --elevated: #f1efeb;
+  --border: #e6e3dc;
+  --text: #17171a;
+  --muted: #66666e;
+  --brand: #ff6a2b;
+  --brand-text: #c2410c;
+  --on-brand: #17171a;
+  --danger: #c62828;
+  --danger-text: #b71c1c;
+  --on-danger: #ffffff;
+  --success: #1f7a45;
+  --success-text: #1b6b3d;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e0e10;
+  --surface: #151518;
+  --elevated: #1c1c21;
+  --border: #28282e;
+  --text: #f2f0ec;
+  --muted: #9c9ca6;
+  --brand: #ff6a2b;
+  --brand-text: #ff8a57;
+  --on-brand: #17171a;
+  --danger: #e5484d;
+  --danger-text: #ff8787;
+  --on-danger: #ffffff;
+  --success: #3f8f5b;
+  --success-text: #6fcf8f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    color-scheme: dark;
+    --bg: #0e0e10;
+    --surface: #151518;
+    --elevated: #1c1c21;
+    --border: #28282e;
+    --text: #f2f0ec;
+    --muted: #9c9ca6;
+    --brand-text: #ff8a57;
+    --danger: #e5484d;
+    --danger-text: #ff8787;
+    --success: #3f8f5b;
+    --success-text: #6fcf8f;
+  }
+}
+
+@layer base {
+  html {
+    background: var(--bg);
+    color: var(--text);
+    font-size: 16px;
+    line-height: 1.8;
+  }
+  body {
+    min-height: 100dvh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+  h1, h2, h3 { line-height: 1.35; font-weight: 700; }
+  h1 { font-size: 30px; }
+  h2 { font-size: 24px; }
+  h3 { font-size: 18px; }
+  @media (min-width: 768px) {
+    h1 { font-size: 44px; }
+    h2 { font-size: 28px; }
+    h3 { font-size: 20px; }
+  }
+  a { color: var(--brand-text); text-underline-offset: 4px; }
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  /* Latin text, emails, IDs and URLs stay left-to-right inside the RTL layout. */
+  .ltr-text { direction: ltr; unicode-bidi: isolate; text-align: left; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

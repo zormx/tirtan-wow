@@ -1,0 +1,513 @@
+// Titan Shop data model.
+//
+// Notes:
+// - SQLite does not support Prisma enums, so role/status fields are String columns.
+//   Their allowed values are defined in src/lib/domain/constants.ts and validated in code.
+// - All timestamps are stored in UTC. Display timezone is handled in the UI layer.
+// - Money values are integers in Toman (IRR-based display unit "تومان").
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ---------- Identity & access ----------
+
+model User {
+  id               String    @id @default(cuid())
+  displayName      String?
+  // Normalized: lowercase email, Persian/Arabic digits converted, mobile as 09XXXXXXXXX.
+  email            String?   @unique
+  phone            String?   @unique
+  emailVerified    Boolean   @default(false)
+  phoneVerified    Boolean   @default(false)
+  passwordHash     String
+  // OWNER | ADMIN | SUPPORT | USER
+  role             String    @default("USER")
+  // JSON array of permission keys; only meaningful for ADMIN and SUPPORT.
+  permissions      String    @default("[]")
+  telegramId       String?
+  discordId        String?
+  // TELEGRAM | DISCORD | EMAIL | PHONE | TICKET
+  preferredContact String    @default("TICKET")
+  disabledAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  sessions       Session[]
+  orders         Order[]
+  tickets        Ticket[]
+  ticketMessages TicketMessage[]
+  sellRequests   AccountSaleRequest[]
+  uploads        Upload[]
+  auditLogs      AuditLog[]
+}
+
+model Session {
+  id         String    @id @default(cuid())
+  userId     String
+  // SHA-256 of the random session token. The raw token is only kept in the user's cookie.
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model RateLimitBucket {
+  key         String   @id
+  count       Int
+  windowStart DateTime
+  updatedAt   DateTime @updatedAt
+}
+
+// ---------- Catalog ----------
+
+model Game {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  editions   GameEdition[]
+  regions    Region[]
+  factions   Faction[]
+  goldOffers GoldOffer[]
+  accounts   AccountProduct[]
+}
+
+model GameEdition {
+  id        String   @id @default(cuid())
+  gameId    String
+  slug      String
+  name      String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  game       Game             @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  goldOffers GoldOffer[]
+  accounts   AccountProduct[]
+
+  @@unique([gameId, slug])
+}
+
+model Region {
+  id        String   @id @default(cuid())
+  gameId    String
+  code      String
+  name      String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  game       Game             @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  realms     Realm[]
+  goldOffers GoldOffer[]
+  accounts   AccountProduct[]
+
+  @@unique([gameId, code])
+}
+
+model Realm {
+  id        String   @id @default(cuid())
+  regionId  String
+  name      String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  region   Region           @relation(fields: [regionId], references: [id], onDelete: Restrict)
+  accounts AccountProduct[]
+
+  @@unique([regionId, name])
+}
+
+model Faction {
+  id        String   @id @default(cuid())
+  gameId    String
+  name      String
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Restrict)
+
+  @@unique([gameId, name])
+}
+
+// A gold sale combination: one edition + one region. Price is per `unitAmount` gold.
+// Final price = ceil(requestedGold * unitPriceToman / unitAmount), computed on the server.
+model GoldOffer {
+  id                    String   @id @default(cuid())
+  gameId                String
+  editionId             String
+  regionId              String
+  unitAmount            Int
+  // Null or requiresInquiry=true means the price must be confirmed by support.
+  unitPriceToman        Int?
+  requiresInquiry       Boolean  @default(false)
+  requiresRealm         Boolean  @default(false)
+  requiresFaction       Boolean  @default(false)
+  requiresCharacterName Boolean  @default(false)
+  minAmount             Int
+  maxAmount             Int
+  stepAmount            Int
+  stockAmount           Int      @default(0)
+  reservedAmount        Int      @default(0)
+  isActive              Boolean  @default(false)
+  deliveryNote          String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  game       Game        @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  edition    GameEdition @relation(fields: [editionId], references: [id], onDelete: Restrict)
+  region     Region      @relation(fields: [regionId], references: [id], onDelete: Restrict)
+  orderItems OrderItem[]
+
+  @@unique([editionId, regionId])
+  @@index([isActive])
+}
+
+// Accounts are unique items. saleStatus changes only through guarded transactions.
+model AccountProduct {
+  id               String   @id @default(cuid())
+  gameId           String
+  editionId        String
+  regionId         String
+  realmId          String?
+  slug             String   @unique
+  title            String
+  description      String?
+  // DRAFT | PUBLISHED | ARCHIVED
+  publishStatus    String   @default("DRAFT")
+  // AVAILABLE | RESERVED | SOLD
+  saleStatus       String   @default("AVAILABLE")
+  priceToman       Int?
+  requiresInquiry  Boolean  @default(false)
+  characterClass   String?
+  level            Int?
+  itemLevel        Int?
+  charactersCount  Int?
+  mountsNote       String?
+  achievementsNote String?
+  transmogNote     String?
+  goldNote         String?
+  createdYear      Int?
+  ownershipNote    String?
+  limitationsNote  String?
+  // Sample/test records are labeled and excluded from production seed.
+  isSample         Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  game       Game           @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  edition    GameEdition    @relation(fields: [editionId], references: [id], onDelete: Restrict)
+  region     Region         @relation(fields: [regionId], references: [id], onDelete: Restrict)
+  realm      Realm?         @relation(fields: [realmId], references: [id], onDelete: SetNull)
+  images     ProductImage[]
+  orderItems OrderItem[]
+
+  @@index([publishStatus, saleStatus])
+}
+
+model ProductImage {
+  id        String   @id @default(cuid())
+  productId String
+  uploadId  String   @unique
+  altText   String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  product AccountProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  upload  Upload         @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+}
+
+// Stored files. PUBLIC_PRODUCT files are served only when attached to a published product.
+// PRIVATE_ATTACHMENT files are served only to their owner or authorized staff.
+model Upload {
+  id            String    @id @default(cuid())
+  kind          String
+  storageKey    String    @unique
+  mimeType      String
+  sizeBytes     Int
+  width         Int?
+  height        Int?
+  uploaderId    String?
+  sellRequestId String?
+  ticketId      String?
+  createdAt     DateTime  @default(now())
+  deletedAt     DateTime?
+
+  uploader     User?               @relation(fields: [uploaderId], references: [id], onDelete: SetNull)
+  productImage ProductImage?
+  sellRequest  AccountSaleRequest? @relation(fields: [sellRequestId], references: [id], onDelete: Cascade)
+  ticket       Ticket?             @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([sellRequestId])
+  @@index([ticketId])
+}
+
+// ---------- Orders & reservations ----------
+
+model Order {
+  id             String    @id @default(cuid())
+  code           String    @unique
+  userId         String
+  // PURCHASE | INQUIRY
+  kind           String    @default("PURCHASE")
+  // PLACED | IN_REVIEW | CONFIRMED | COMPLETED | CANCELLED | EXPIRED
+  status         String    @default("PLACED")
+  // NOT_COORDINATED | AWAITING_PAYMENT | PENDING_REVIEW | PAID | NEEDS_FINANCE_REVIEW | REFUNDED
+  paymentStatus  String    @default("NOT_COORDINATED")
+  // NOT_STARTED | IN_PROGRESS | DELIVERED
+  deliveryStatus String    @default("NOT_STARTED")
+  totalToman     Int?
+  customerNote   String?
+  characterName  String?
+  // Client-provided key; unique per user to make retried submissions idempotent.
+  idempotencyKey String
+  cancelledAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user         User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items        OrderItem[]
+  reservations StockReservation[]
+  payments     PaymentRecord[]
+  notes        OrderNote[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@index([status, paymentStatus])
+}
+
+// Snapshot of what was bought. Stays unchanged when the product is edited later.
+model OrderItem {
+  id               String   @id @default(cuid())
+  orderId          String
+  productType      String // GOLD | ACCOUNT
+  goldOfferId      String?
+  accountProductId String?
+  gameName         String
+  editionName      String
+  regionName       String
+  realmName        String?
+  factionName      String?
+  title            String
+  quantityGold     Int?
+  unitAmountGold   Int?
+  unitPriceToman   Int?
+  lineTotalToman   Int?
+  createdAt        DateTime @default(now())
+
+  order          Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  goldOffer      GoldOffer?      @relation(fields: [goldOfferId], references: [id], onDelete: SetNull)
+  accountProduct AccountProduct? @relation(fields: [accountProductId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+}
+
+model StockReservation {
+  id               String    @id @default(cuid())
+  orderId          String
+  productType      String // GOLD | ACCOUNT
+  goldOfferId      String?
+  accountProductId String?
+  quantityGold     Int       @default(0)
+  // ACTIVE | RELEASED | EXPIRED | CONSUMED
+  status           String    @default("ACTIVE")
+  expiresAt        DateTime
+  extendedCount    Int       @default(0)
+  releasedAt       DateTime?
+  consumedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status, expiresAt])
+  @@index([orderId])
+}
+
+model OrderNote {
+  id        String   @id @default(cuid())
+  orderId   String
+  authorId  String?
+  body      String
+  createdAt DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+// Payment review ledger. A receipt upload alone never creates a PAID record.
+model PaymentRecord {
+  id          String   @id @default(cuid())
+  orderId     String
+  // COORDINATION | MANUAL | GATEWAY
+  method      String
+  // CONFIRMED | REFUNDED | FLAGGED
+  kind        String
+  amountToman Int
+  reference   String?
+  reviewerId  String
+  reviewedAt  DateTime
+  createdAt   DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+// ---------- Account sale requests & support ----------
+
+model AccountSaleRequest {
+  id                String   @id @default(cuid())
+  code              String   @unique
+  userId            String
+  // SUBMITTED | IN_REVIEW | NEEDS_INFO | PRICE_OFFERED | ACCEPTED | REJECTED | CLOSED
+  status            String   @default("SUBMITTED")
+  displayName       String?
+  email             String?
+  phone             String?
+  telegramId        String?
+  discordId         String?
+  preferredContact  String   @default("TICKET")
+  regionCode        String
+  editionName       String
+  characterCount    Int
+  characterName     String?
+  characterClass    String?
+  level             Int?
+  itemLevel         Int?
+  mountsNote        String?
+  achievementsNote  String?
+  transmogNote      String?
+  armoryUrl         String?
+  createdYear       Int?
+  ownerClaimed      Boolean  @default(false)
+  restrictionsNote  String?
+  extraNote         String?
+  askingPriceToman  Int?
+  offeredPriceToman Int?
+  offerNote         String?
+  ticketId          String?  @unique
+  termsAcceptedAt   DateTime
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user    User              @relation(fields: [userId], references: [id], onDelete: Restrict)
+  ticket  Ticket?           @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  uploads Upload[]
+  notes   SellRequestNote[]
+}
+
+model SellRequestNote {
+  id        String   @id @default(cuid())
+  requestId String
+  authorId  String?
+  body      String
+  createdAt DateTime @default(now())
+
+  request AccountSaleRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
+}
+
+model Ticket {
+  id            String    @id @default(cuid())
+  code          String    @unique
+  userId        String
+  // GOLD_PURCHASE | ACCOUNT_PURCHASE | ACCOUNT_SALE | ORDER_FOLLOWUP | ACCOUNT_ISSUE | OTHER
+  category      String
+  subject       String
+  // OPEN | ANSWERED | WAITING_USER | CLOSED
+  status        String    @default("OPEN")
+  assigneeId    String?
+  orderId       String?
+  lastMessageAt DateTime  @default(now())
+  closedAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user        User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  messages    TicketMessage[]
+  notes       TicketNote[]
+  uploads     Upload[]
+  saleRequest AccountSaleRequest?
+
+  @@index([userId])
+  @@index([status])
+}
+
+model TicketMessage {
+  id         String   @id @default(cuid())
+  ticketId   String
+  authorId   String
+  // USER | STAFF
+  authorRole String
+  body       String
+  createdAt  DateTime @default(now())
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User   @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, createdAt])
+}
+
+// Internal staff notes. Must never be returned to customers.
+model TicketNote {
+  id        String   @id @default(cuid())
+  ticketId  String
+  authorId  String
+  body      String
+  createdAt DateTime @default(now())
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId])
+}
+
+// ---------- Settings & audit ----------
+
+model SiteSetting {
+  key         String   @id
+  value       String
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  // JSON metadata. Must not contain secrets, tokens, passwords or internal notes.
+  metadata   String   @default("{}")
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
