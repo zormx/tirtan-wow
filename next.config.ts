@@ -22,6 +22,9 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Do not generate AGENTS.md / upgrade notes inside the project folder.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   poweredByHeader: false,
   reactStrictMode: true,
   serverExternalPackages: ["@prisma/adapter-libsql", "@libsql/client"],
