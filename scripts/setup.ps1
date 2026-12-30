@@ -20,28 +20,28 @@ $ErrorActionPreference = "Continue"
 Set-Location (Join-Path $PSScriptRoot "..")
 
 function Step($title) { Write-Host ""; Write-Host "== $title" }
-function Fail($message) { Write-Host ""; Write-Host "خطا: $message" -ForegroundColor Red; exit 1 }
+function Fail($message) { Write-Host ""; Write-Host "ERROR: $message" -ForegroundColor Red; exit 1 }
 function Check($message) { if ($LASTEXITCODE -ne 0) { Fail $message } }
 
-Step "بررسی Node.js"
+Step "Checking Node.js"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Fail "Node.js نصب نیست. نسخه ۲۲.۱۲ یا بالاتر را از nodejs.org نصب کنید و PowerShell را دوباره باز کنید."
+  Fail "Node.js is not installed. Install version 22.12 or newer from nodejs.org, then reopen PowerShell."
 }
 $version = (node -p "process.versions.node").Trim()
 $parts = $version.Split(".")
 if ([int]$parts[0] -lt 22 -or ([int]$parts[0] -eq 22 -and [int]$parts[1] -lt 12)) {
-  Fail "نسخه Node.js باید ۲۲.۱۲ یا بالاتر باشد. نسخه فعلی: $version"
+  Fail "Node.js must be version 22.12 or newer. Current version: $version"
 }
-Write-Host "Node.js $version آماده است."
+Write-Host "Node.js $version is ready."
 
-Step "نصب وابستگی‌ها (npm ci)"
+Step "Installing packages (npm ci)"
 npm ci
-Check "npm ci ناموفق بود. اتصال اینترنت را بررسی کنید."
+Check "npm ci failed. Check your internet connection."
 
-Step "فایل تنظیمات .env"
+Step "Environment file (.env)"
 if (-not (Test-Path ".env")) {
   Copy-Item ".env.example" ".env"
-  Write-Host ".env ساخته شد."
+  Write-Host ".env created."
 }
 $envText = Get-Content ".env" -Raw
 if ($envText -notmatch '(?m)^SESSION_SECRET=.{32,}\r?$') {
@@ -54,32 +54,32 @@ if ($envText -notmatch '(?m)^SESSION_SECRET=.{32,}\r?$') {
     $envText = $envText + "`r`nSESSION_SECRET=$secret`r`n"
   }
   [System.IO.File]::WriteAllText((Join-Path (Get-Location) ".env"), $envText)
-  Write-Host "SESSION_SECRET به‌صورت تصادفی ساخته شد."
+  Write-Host "A random SESSION_SECRET was created."
 }
 
-Step "ساخت دیتابیس و اعمال مهاجرت‌ها"
+Step "Creating the database and applying migrations"
 npm run -s db:apply
-Check "ساخت دیتابیس ناموفق بود."
+Check "Database setup failed."
 
-Step "حساب مالک"
+Step "Owner account"
 $status = (npm run -s owner:create -- --status | Select-Object -Last 1)
 if ($status -eq "owner-exists") {
-  Write-Host "حساب مالک از قبل وجود دارد؛ این مرحله رد شد."
+  Write-Host "An owner account already exists. Skipping this step."
 } else {
   $email = $env:OWNER_EMAIL
   $name = $env:OWNER_NAME
   $pw = $env:OWNER_PASSWORD
   if (-not ($email -and $pw)) {
     $email = ""
-    while ([string]::IsNullOrWhiteSpace($email)) { $email = Read-Host "ایمیل مالک" }
-    $name = Read-Host "نام نمایشی (اختیاری)"
+    while ([string]::IsNullOrWhiteSpace($email)) { $email = Read-Host "Owner email" }
+    $name = Read-Host "Display name (optional)"
     while ($true) {
-      $secure1 = Read-Host "رمز عبور (حداقل ۱۲ کاراکتر، نمایش داده نمی‌شود)" -AsSecureString
-      $secure2 = Read-Host "تکرار رمز عبور" -AsSecureString
+      $secure1 = Read-Host "Password (at least 12 characters, hidden)" -AsSecureString
+      $secure2 = Read-Host "Repeat password" -AsSecureString
       $p1 = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure1))
       $p2 = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure2))
-      if ($p1 -ne $p2) { Write-Host "رمزها یکی نیستند. دوباره وارد کنید."; continue }
-      if ($p1.Length -lt 12) { Write-Host "رمز باید حداقل ۱۲ کاراکتر باشد."; continue }
+      if ($p1 -ne $p2) { Write-Host "The passwords do not match. Try again."; continue }
+      if ($p1.Length -lt 12) { Write-Host "The password must be at least 12 characters."; continue }
       $pw = $p1
       break
     }
@@ -89,20 +89,20 @@ if ($status -eq "owner-exists") {
   $created = $LASTEXITCODE
   Remove-Item Env:OWNER_PASSWORD -ErrorAction SilentlyContinue
   $pw = $null
-  if ($created -ne 0) { Fail "ساخت حساب مالک ناموفق بود. پیام بالا را بخوانید." }
-  Write-Host "حساب مالک ساخته شد. با همان ایمیل و رمز در /login وارد شوید."
+  if ($created -ne 0) { Fail "Creating the owner account failed. Read the message above." }
+  Write-Host "Owner account created. Sign in at /login with that email and password."
 }
 
 if ($NoStart) {
-  Step "آماده است"
-  Write-Host "برای اجرا: npm run build  و سپس  npm run start"
+  Step "Ready"
+  Write-Host "To run the site: npm run build, then npm run start"
   exit 0
 }
 
-Step "ساخت نسخه نهایی"
+Step "Building the production version"
 npm run build
-Check "ساخت سایت ناموفق بود."
+Check "Building the site failed."
 
-Step "اجرای سایت"
-Write-Host "سایت روی http://localhost:3000 اجرا می‌شود. برای توقف Ctrl+C را بزنید."
+Step "Starting the site"
+Write-Host "The site is running at http://localhost:3000. Press Ctrl+C to stop."
 npm run start
