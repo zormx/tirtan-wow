@@ -1,4 +1,4 @@
-# Titan Shop one-command setup for Windows PowerShell.
+﻿# Titan Shop one-command setup for Windows PowerShell.
 #
 # Usage (from the project folder):
 #   powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
