@@ -4,6 +4,9 @@
  * Usage (password is read from an environment variable, never from a file in the repo):
  *   OWNER_PASSWORD='a-long-passphrase' npm run owner:create -- --email you@example.com [--name "Your name"]
  *
+ * Check whether an owner already exists (prints "owner-exists" or "no-owner"):
+ *   npm run owner:create -- --status
+ *
  * Rules: refuses to run when an OWNER already exists; password must be 12+ characters.
  */
 import fs from "node:fs";
@@ -21,14 +24,6 @@ function readArg(name: string): string | undefined {
 }
 
 async function main() {
-  const email = normalizeEmail(readArg("email") ?? "");
-  const displayName = (readArg("name") ?? "").trim() || null;
-  const password = process.env.OWNER_PASSWORD ?? "";
-
-  if (!email) throw new Error("Pass a valid email with --email.");
-  if (password.length < PASSWORD_MIN_LENGTH) throw new Error(`OWNER_PASSWORD must be at least ${PASSWORD_MIN_LENGTH} characters.`);
-  if (Buffer.byteLength(password, "utf8") > PASSWORD_MAX_BYTES) throw new Error(`OWNER_PASSWORD must be at most ${PASSWORD_MAX_BYTES} bytes.`);
-
   const url = process.env.DATABASE_URL?.trim() || "file:./data/titan-shop.db";
   if (url.startsWith("file:")) {
     const filePath = url.slice("file:".length);
@@ -38,7 +33,20 @@ async function main() {
 
   try {
     const existingOwner = await db.user.findFirst({ where: { role: "OWNER" }, select: { id: true } });
+
+    if (process.argv.includes("--status")) {
+      console.log(existingOwner ? "owner-exists" : "no-owner");
+      return;
+    }
     if (existingOwner) throw new Error("An OWNER account already exists. Refusing to create another from the command line.");
+
+    const email = normalizeEmail(readArg("email") ?? "");
+    const displayName = (readArg("name") ?? "").trim() || null;
+    const password = process.env.OWNER_PASSWORD ?? "";
+
+    if (!email) throw new Error("Pass a valid email with --email.");
+    if (password.length < PASSWORD_MIN_LENGTH) throw new Error(`OWNER_PASSWORD must be at least ${PASSWORD_MIN_LENGTH} characters.`);
+    if (Buffer.byteLength(password, "utf8") > PASSWORD_MAX_BYTES) throw new Error(`OWNER_PASSWORD must be at most ${PASSWORD_MAX_BYTES} bytes.`);
 
     const passwordHash = await bcrypt.hash(password, 12);
     const user = await db.user.create({
